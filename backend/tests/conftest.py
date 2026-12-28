@@ -68,6 +68,25 @@ class InMemoryStaffRepository(InMemoryRepository):
         doc.update(pinHash=pin_hash, pinUpdatedAt=updated_at)
 
 
+class InMemoryAttendance(InMemoryRepository):
+    async def insert(self, key, values):
+        if await self.list_all(**key):
+            return False
+        self.docs.append({"id": str(uuid.uuid4()), **key, **values})
+        return True
+
+    async def change(self, key, expected_status, values):
+        found = await self.list_all(**key, status=expected_status)
+        if found:
+            found[0].update(values)
+        return bool(found)
+
+
+class InMemoryEvents(InMemoryRepository):
+    async def add(self, event):
+        self.docs.append({"id": str(uuid.uuid4()), **event})
+
+
 class InMemoryLoginAttempts:
     def __init__(self):
         self.records: dict[str, dict] = {}
@@ -168,7 +187,12 @@ def client(make_client, sign_in):
 @pytest.fixture
 def repos():
     fakes = {name: InMemoryRepository() for name in Repositories.__dataclass_fields__}
-    fakes.update(staff=InMemoryStaffRepository(), login_attempts=InMemoryLoginAttempts())
+    fakes.update(
+        staff=InMemoryStaffRepository(),
+        login_attempts=InMemoryLoginAttempts(),
+        attendance=InMemoryAttendance(),
+        events=InMemoryEvents(),
+    )
     return Repositories(**fakes)
 
 

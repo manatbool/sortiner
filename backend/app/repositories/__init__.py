@@ -3,6 +3,7 @@ from dataclasses import dataclass, fields
 from app.repositories.areas import AreasRepository
 from app.repositories.attendance import AttendanceRepository
 from app.repositories.calendar_exceptions import CalendarExceptionsRepository
+from app.repositories.events import EventsRepository
 from app.repositories.login_attempts import LoginAttemptsRepository
 from app.repositories.plant_settings import PlantSettingsRepository
 from app.repositories.roles import RolesRepository
@@ -22,6 +23,7 @@ class Repositories:
     calendar_exceptions: CalendarExceptionsRepository
     attendance: AttendanceRepository
     login_attempts: LoginAttemptsRepository
+    events: EventsRepository
 
     @classmethod
     def from_db(cls, db) -> "Repositories":
