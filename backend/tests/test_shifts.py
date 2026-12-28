@@ -1,9 +1,9 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.services.shifts import get_current_shift, next_opening
+from app.services.shifts import ScheduleData, get_current_shift, next_opening
 
 
 def plant_time(schedule, value):
@@ -49,6 +49,24 @@ def test_plant_closed(schedule, at, opening):
     now = plant_time(schedule, at)
     assert get_current_shift(now, schedule) is None
     assert next_opening(now, schedule) == plant_time(schedule, opening)
+
+
+def test_next_opening_across_the_march_dst_change(schedule):
+    saturday = plant_time(schedule, "2027-03-13T12:00")
+    assert saturday.isoformat().endswith("-05:00")
+    assert next_opening(saturday, schedule).isoformat() == "2027-03-15T01:00:00-04:00"
+
+
+def test_night_over_the_skipped_hour_lasts_seven_hours():
+    data = ScheduleData(
+        timezone="America/New_York",
+        templates=[{"id": "n", "name": "NIGHT"}],
+        weekly=[{"shiftId": "n", "endWeekday": "SUN", "start": "23:00", "end": "07:00"}],
+        exceptions=[],
+    )
+    shift = get_current_shift(datetime.fromisoformat("2027-03-14T07:30:00+00:00"), data)
+    elapsed = shift.endDateTime.astimezone(timezone.utc) - shift.startDateTime.astimezone(timezone.utc)
+    assert elapsed == timedelta(hours=7)
 
 
 def test_input_in_another_timezone_is_converted(schedule):

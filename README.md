@@ -24,7 +24,21 @@ cp .env.example .env      # then fill in real values
 uvicorn app.main:app --reload --port 8001
 ```
 
-Endpoints: `GET /api/health`, `GET /api/shifts/current`.
+Endpoints (all read-only):
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/health` | `{"status": "ok"}` |
+| `GET /api/shifts/current` | current shift or next opening |
+| `GET /api/areas?type=` | `id`, `code`, `name`, `type`, `active` |
+| `GET /api/roles` | `id`, `code`, `name`, `accessType` (`EMPLOYEE_NO_PIN` or `PIN_ONLY`) |
+| `GET /api/staff?role=&areaId=` | `id`, `displayName`, `role`, `areaIds`, `active` |
+| `GET /api/staff/{staffId}` | one staff member, or 404 |
+
+Filters are optional. A value that does not exist in the data returns 422.
+
+**These endpoints have no authentication yet** and serve fictional data only. Authentication arrives in S1-03.
+
 When `APP_ENV=development`, `?at=2026-12-15T23:30` simulates the clock (no offset means plant time; encode `+` as `%2B`).
 
 ## Seed and tests

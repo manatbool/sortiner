@@ -18,6 +18,24 @@ AREAS = [
     *[(f"PK{n}", f"Packing Table {n}", "PACKING_TABLE") for n in range(1, 3)],
 ]
 
+ROLES = [
+    ("SUPERVISOR", "Supervisor", "EMPLOYEE_NO_PIN"),
+    ("FOREMAN", "Foreman", "EMPLOYEE_NO_PIN"),
+    ("LASER_OPERATOR", "Laser Operator", "EMPLOYEE_NO_PIN"),
+    ("PACKER", "Packer", "PIN_ONLY"),
+    ("FORKLIFT_OPERATOR", "Forklift Operator", "PIN_ONLY"),
+    ("CRANE_OPERATOR", "Crane Operator", "PIN_ONLY"),
+]
+
+# employee number -> area codes; anyone not listed has none
+AREA_ASSIGNMENTS = {
+    "ST-104": ("L1", "L2", "L3"),
+    "ST-109": ("L4", "L5", "L6"),
+    "ST-115": ("L7", "L8"),
+    **{employee_no: ("PK1",) for employee_no in ("ST-201", "ST-208", "ST-214")},
+    **{employee_no: ("PK2",) for employee_no in ("ST-219", "ST-223", "ST-230")},
+}
+
 STAFF = [
     ("S-001", "Marguerite Ashdown", "SUPERVISOR", None),
     ("F-012", "Tomas Herrera", "FOREMAN", None),
@@ -55,13 +73,20 @@ async def seed(repos: Repositories) -> None:
     # Insert only, so a changed plant timezone survives re-seeding.
     await repos.plant_settings.upsert({}, {}, on_insert=PLANT)
 
+    area_ids = {}
     for code, name, area_type in AREAS:
-        await repos.areas.upsert({"code": code}, {"name": name, "type": area_type}, {"active": True})
+        area_ids[code] = await repos.areas.upsert(
+            {"code": code}, {"name": name, "type": area_type}, {"active": True}
+        )
+
+    for code, name, access_type in ROLES:
+        await repos.roles.upsert({"code": code}, {"name": name, "accessType": access_type})
 
     for employee_no, name, role, group in STAFF:
+        assigned = [area_ids[code] for code in AREA_ASSIGNMENTS.get(employee_no, ())]
         await repos.staff.upsert(
             {"employeeNo": employee_no},
-            {"name": name, "role": role, "group": group},
+            {"name": name, "role": role, "group": group, "areaIds": assigned},
             {"active": True, "pinHash": None, "createdAt": datetime.now(timezone.utc)},
         )
 
@@ -84,7 +109,7 @@ async def run() -> None:
     repos = Repositories.from_db(get_database())
     try:
         await seed(repos)
-        for name in ("areas", "staff", "shift_templates", "weekly_schedule", "calendar_exceptions"):
+        for name in ("areas", "roles", "staff", "shift_templates", "weekly_schedule", "calendar_exceptions"):
             print(f"{name}: {await getattr(repos, name).count()}")
     finally:
         close_database()

@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import close_database
-from app.routes import health, shifts
+from app.routes import areas, health, roles, shifts, staff
+from app.services.directory import InvalidFilter
 
 logger = logging.getLogger("sortiner")
 settings = get_settings()
@@ -25,11 +26,15 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 api = APIRouter(prefix="/api")
 api.include_router(health.router)
 api.include_router(shifts.router)
+api.include_router(areas.router)
+api.include_router(roles.router)
+api.include_router(staff.router)
 app.include_router(api)
 
 
 @app.exception_handler(RequestValidationError)
-async def invalid_request(_: Request, __: RequestValidationError):
+@app.exception_handler(InvalidFilter)
+async def invalid_request(_: Request, __: Exception):
     return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
 

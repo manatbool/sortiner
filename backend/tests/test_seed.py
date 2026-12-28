@@ -5,6 +5,7 @@ from seed import seed
 EXPECTED = {
     "plant_settings": 1,
     "areas": 15,
+    "roles": 6,
     "staff": 16,
     "shift_templates": 3,
     "weekly_schedule": 15,
