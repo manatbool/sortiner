@@ -5,9 +5,11 @@ from app.repositories.attendance import AttendanceRepository
 from app.repositories.calendar_exceptions import CalendarExceptionsRepository
 from app.repositories.events import EventsRepository
 from app.repositories.login_attempts import LoginAttemptsRepository
+from app.repositories.orders import OrdersRepository
 from app.repositories.plant_settings import PlantSettingsRepository
 from app.repositories.roles import RolesRepository
 from app.repositories.shift_templates import ShiftTemplatesRepository
+from app.repositories.skids import SkidsRepository
 from app.repositories.staff import StaffRepository
 from app.repositories.weekly_schedule import WeeklyScheduleRepository
 
@@ -24,6 +26,8 @@ class Repositories:
     attendance: AttendanceRepository
     login_attempts: LoginAttemptsRepository
     events: EventsRepository
+    orders: OrdersRepository
+    skids: SkidsRepository
 
     @classmethod
     def from_db(cls, db) -> "Repositories":
