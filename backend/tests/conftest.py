@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import secrets
 import uuid
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.repositories import Repositories
+from app.services import auth
 from app.services.shifts import ScheduleData
 from seed import seed
 
@@ -45,17 +47,103 @@ class InMemoryRepository:
         return next((d for d in self.docs if d["id"] == doc_id), None)
 
 
+class InMemoryStaffRepository(InMemoryRepository):
+    """Like the real one, ordinary reads never include the PIN hash."""
+
+    async def list_all(self, **equals):
+        docs = await super().list_all(**equals)
+        return [{k: v for k, v in d.items() if k != "pinHash"} for d in docs]
+
+    async def get_by_id(self, doc_id):
+        return next((d for d in await self.list_all() if d["id"] == doc_id), None)
+
+    async def credentials_by_employee_no(self, employee_no):
+        return next((dict(d) for d in self.docs if d["employeeNo"] == employee_no), None)
+
+    async def credentials_by_group(self, group):
+        return [dict(d) for d in self.docs if d["group"] == group and d["active"]]
+
+    async def set_pin_hash(self, staff_id, pin_hash, updated_at):
+        doc = next(d for d in self.docs if d["id"] == staff_id)
+        doc.update(pinHash=pin_hash, pinUpdatedAt=updated_at)
+
+
+class InMemoryLoginAttempts:
+    def __init__(self):
+        self.records: dict[str, dict] = {}
+
+    async def ensure_indexes(self):
+        pass
+
+    async def get(self, key):
+        record = self.records.get(key)
+        return dict(record) if record else None
+
+    async def save(self, key, state, version):
+        if self.records.get(key, {}).get("version", 0) != version:
+            return False
+        self.records[key] = {**self.records.get(key, {}), **state, "version": version + 1}
+        return True
+
+    async def reset(self, key):
+        record = self.records[key]
+        record.update(attempts=[], lockedUntil=0, lockedBy=None, version=record["version"] + 1)
+
+
+def random_pin(length=6):
+    return "".join(secrets.choice("0123456789") for _ in range(length))
+
+
+def other_pin(pin):
+    return pin[:-1] + str((int(pin[-1]) + 1) % 10)
+
+
+def staff_doc(repos, employee_no):
+    return next(d for d in repos.staff.docs if d["employeeNo"] == employee_no)
+
+
+@pytest.fixture
+def give_pin(repos):
+    """Creates a PIN at runtime for a seeded staff member and returns it."""
+
+    def give(employee_no, pin=None):
+        pin = pin or random_pin()
+        asyncio.run(auth.set_pin(repos, staff_doc(repos, employee_no)["id"], pin))
+        return pin
+
+    return give
+
+
+@pytest.fixture
+def sign_in(give_pin):
+    """Returns the Authorization header for a seeded staff member."""
+
+    def sign(client, employee_no, group=None):
+        identifier = {"terminalGroup": group} if group else {"employeeNo": employee_no}
+        body = {**identifier, "pin": give_pin(employee_no)}
+        token = client.post("/api/auth/login", json=body).json()["token"]
+        return {"Authorization": f"Bearer {token}"}
+
+    return sign
+
+
 @pytest.fixture
 def make_client(repos, monkeypatch):
     """Builds the app with the given settings on top of seeded in-memory data."""
     asyncio.run(seed(repos))
+    signing_key = secrets.token_urlsafe(48)
 
-    def make(app_env="development", cors_origins="https://allowed.example"):
+    def make(app_env="development", cors_origins="https://allowed.example", jwt_secret=signing_key):
         env = {
             "MONGO_URL": "unused",
             "DB_NAME": "unused",
             "APP_ENV": app_env,
             "CORS_ORIGINS": cors_origins,
+            "JWT_SECRET": jwt_secret,
+            "SESSION_TTL_MINUTES": "480",
+            "LOGIN_MAX_FAILURES": "5",
+            "LOGIN_LOCKOUT_MINUTES": "15",
+            "TRUSTED_PROXY_COUNT": "0",
         }
         for key, value in env.items():
             monkeypatch.setenv(key, value)
@@ -70,13 +158,18 @@ def make_client(repos, monkeypatch):
 
 
 @pytest.fixture
-def client(make_client):
-    return make_client()
+def client(make_client, sign_in):
+    """A client signed in as the supervisor."""
+    signed = make_client()
+    signed.headers.update(sign_in(signed, "S-001"))
+    return signed
 
 
 @pytest.fixture
 def repos():
-    return Repositories(**{name: InMemoryRepository() for name in Repositories.__dataclass_fields__})
+    fakes = {name: InMemoryRepository() for name in Repositories.__dataclass_fields__}
+    fakes.update(staff=InMemoryStaffRepository(), login_attempts=InMemoryLoginAttempts())
+    return Repositories(**fakes)
 
 
 @pytest.fixture

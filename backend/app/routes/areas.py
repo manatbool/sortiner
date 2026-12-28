@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, Query
 
 from app.repositories import Repositories
+from app.routes.deps import signed_in
 from app.routes.shifts import get_repositories
 from app.services import directory
 
-router = APIRouter(prefix="/areas")
+router = APIRouter(prefix="/areas", dependencies=[Depends(signed_in)])
 
 
 @router.get("")

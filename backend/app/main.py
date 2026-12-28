@@ -8,11 +8,14 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import close_database
-from app.routes import areas, health, roles, shifts, staff
+from app.routes import areas, auth, health, roles, shifts, staff
+from app.services.auth import signing_secret
 from app.services.directory import InvalidFilter
 
 logger = logging.getLogger("sortiner")
 settings = get_settings()
+# Refuses to start outside development without a strong secret.
+signing_secret(settings)
 
 
 @asynccontextmanager
@@ -26,6 +29,7 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 api = APIRouter(prefix="/api")
 api.include_router(health.router)
 api.include_router(shifts.router)
+api.include_router(auth.router)
 api.include_router(areas.router)
 api.include_router(roles.router)
 api.include_router(staff.router)
@@ -52,6 +56,6 @@ async def generic_errors(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if settings.is_development else [o for o in settings.cors_origins if o != "*"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST", "PUT"],
     allow_headers=["*"],
 )
