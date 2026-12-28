@@ -87,6 +87,37 @@ class InMemoryEvents(InMemoryRepository):
         self.docs.append({"id": str(uuid.uuid4()), **event})
 
 
+class InMemoryOrders(InMemoryRepository):
+    def _busy(self, doc):
+        return doc.get("status") == "CUTTING" and any(
+            d is not doc and d.get("laserId") == doc["laserId"] and d["status"] == "CUTTING"
+            for d in self.docs
+        )
+
+    async def insert(self, doc):
+        if await self.list_all(orderNo=doc["orderNo"]) or self._busy(doc):
+            return False
+        self.docs.append({"id": str(uuid.uuid4()), **doc})
+        return True
+
+    async def move(self, order_id, from_status, values):
+        found = await self.list_all(id=order_id, status=from_status)
+        if not found:
+            return False
+        if self._busy({**found[0], **values}):
+            return None
+        found[0].update(values)
+        return True
+
+
+class InMemorySkids(InMemoryRepository):
+    async def insert(self, doc):
+        if await self.list_all(label=doc["label"]):
+            return False
+        self.docs.append({"id": str(uuid.uuid4()), **doc})
+        return True
+
+
 class InMemoryLoginAttempts:
     def __init__(self):
         self.records: dict[str, dict] = {}
@@ -192,6 +223,8 @@ def repos():
         login_attempts=InMemoryLoginAttempts(),
         attendance=InMemoryAttendance(),
         events=InMemoryEvents(),
+        orders=InMemoryOrders(),
+        skids=InMemorySkids(),
     )
     return Repositories(**fakes)
 
