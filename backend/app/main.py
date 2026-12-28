@@ -7,8 +7,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.db import close_database
-from app.routes import areas, auth, health, roles, shifts, staff
+from app.db import close_database, get_database
+from app.repositories import Repositories
+from app.routes import areas, auth, health, roles, roll_call, shifts, staff
 from app.services.auth import signing_secret
 from app.services.directory import InvalidFilter
 
@@ -18,8 +19,24 @@ settings = get_settings()
 signing_secret(settings)
 
 
+async def prepare_database() -> None:
+    """Safe to repeat. A failed step is logged and does not stop the app."""
+    steps = (
+        ("attendance", "ensure_indexes"),
+        ("login_attempts", "ensure_indexes"),
+        ("login_attempts", "backfill_expiry"),
+    )
+    for name, action in steps:
+        try:
+            repos = Repositories.from_db(get_database())
+            await getattr(getattr(repos, name), action)()
+        except Exception as exc:
+            logger.error("Database setup step failed: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await prepare_database()
     yield
     close_database()
 
@@ -33,6 +50,7 @@ api.include_router(auth.router)
 api.include_router(areas.router)
 api.include_router(roles.router)
 api.include_router(staff.router)
+api.include_router(roll_call.router)
 app.include_router(api)
 
 
