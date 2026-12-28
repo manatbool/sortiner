@@ -1,7 +1,30 @@
+# Secrets
 .env
+.env.*
 *.env
+!.env.example
+
+# Dependencies
 node_modules/
+.venv/
+venv/
+
+# Caches and logs
 __pycache__/
+*.pyc
+.pytest_cache/
+*.log
+
+# Build outputs
 build/
 dist/
+coverage/
+
+# Local test reports
+test_reports/
+
+# Platform files and agent notes
+.emergent/
+memory/
+
 .DS_Store

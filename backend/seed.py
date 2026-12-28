@@ -1,0 +1,109 @@
+"""Idempotent sample data. All people and data are fictional."""
+
+import argparse
+import asyncio
+import sys
+from datetime import datetime, timezone
+
+from app.config import get_settings
+from app.db import close_database, get_database
+from app.repositories import Repositories
+
+PLANT = {"plantName": "Sample Plant", "timezone": "America/New_York"}
+
+AREAS = [
+    *[(f"L{n}", f"Laser {n}", "LASER") for n in range(1, 9)],
+    *[(f"PS{n}", f"Small Press {n}", "PRESS_SMALL") for n in range(1, 5)],
+    ("PL1", "Large Press 1", "PRESS_LARGE"),
+    *[(f"PK{n}", f"Packing Table {n}", "PACKING_TABLE") for n in range(1, 3)],
+]
+
+STAFF = [
+    ("S-001", "Marguerite Ashdown", "SUPERVISOR", None),
+    ("F-012", "Tomas Herrera", "FOREMAN", None),
+    ("F-018", "Ingrid Vestergaard", "FOREMAN", None),
+    ("ST-104", "Nadia Kowalski", "LASER_OPERATOR", "LASER"),
+    ("ST-109", "Ramon Delgado", "LASER_OPERATOR", "LASER"),
+    ("ST-115", "Hector Valdes", "LASER_OPERATOR", "LASER"),
+    ("ST-201", "Elena Morales", "PACKER", "PACKING"),
+    ("ST-208", "Samuel Okafor", "PACKER", "PACKING"),
+    ("ST-214", "Lucia Benitez", "PACKER", "PACKING"),
+    ("ST-219", "David Lindholm", "PACKER", "PACKING"),
+    ("ST-223", "Patricia Navarro", "PACKER", "PACKING"),
+    ("ST-230", "Omar Farouk", "PACKER", "PACKING"),
+    ("ST-305", "Jorge Paredes", "FORKLIFT_OPERATOR", "FORKLIFT"),
+    ("ST-312", "Marek Zielinski", "FORKLIFT_OPERATOR", "FORKLIFT"),
+    ("ST-402", "Clara Solis", "CRANE_OPERATOR", "CRANE"),
+    ("ST-407", "Victor Alarcon", "CRANE_OPERATOR", "CRANE"),
+]
+
+SHIFT_TEMPLATES = [
+    ("DAY", "07:00", "15:00", False),
+    ("AFTERNOON", "15:00", "23:00", False),
+    ("NIGHT", "23:00", "07:00", True),
+]
+
+WORKDAYS = ("MON", "TUE", "WED", "THU", "FRI")
+# (shift name, end weekday) -> hours that differ from the template
+SCHEDULE_OVERRIDES = {("NIGHT", "MON"): {"start": "01:00"}}
+
+CALENDAR_EXCEPTIONS = [("2027-01-04", "closed", "Sample holiday")]
+
+
+async def seed(repos: Repositories) -> None:
+    await repos.ensure_indexes()
+    # Insert only, so a changed plant timezone survives re-seeding.
+    await repos.plant_settings.upsert({}, {}, on_insert=PLANT)
+
+    for code, name, area_type in AREAS:
+        await repos.areas.upsert({"code": code}, {"name": name, "type": area_type}, {"active": True})
+
+    for employee_no, name, role, group in STAFF:
+        await repos.staff.upsert(
+            {"employeeNo": employee_no},
+            {"name": name, "role": role, "group": group},
+            {"active": True, "pinHash": None, "createdAt": datetime.now(timezone.utc)},
+        )
+
+    for name, start, end, crosses in SHIFT_TEMPLATES:
+        hours = {"start": start, "end": end}
+        shift_id = await repos.shift_templates.upsert(
+            {"name": name}, {**hours, "crossesMidnight": crosses}
+        )
+        for weekday in WORKDAYS:
+            await repos.weekly_schedule.upsert(
+                {"shiftId": shift_id, "endWeekday": weekday},
+                {**hours, **SCHEDULE_OVERRIDES.get((name, weekday), {})},
+            )
+
+    for date, mode, note in CALENDAR_EXCEPTIONS:
+        await repos.calendar_exceptions.upsert({"date": date}, {"mode": mode, "note": note})
+
+
+async def run() -> None:
+    repos = Repositories.from_db(get_database())
+    try:
+        await seed(repos)
+        for name in ("areas", "staff", "shift_templates", "weekly_schedule", "calendar_exceptions"):
+            print(f"{name}: {await getattr(repos, name).count()}")
+    finally:
+        close_database()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Seed Sortiner sample data.")
+    parser.add_argument("--force", action="store_true", help="allow running in production")
+    args = parser.parse_args()
+    if get_settings().is_production and not args.force:
+        print("Refusing to seed: APP_ENV=production. Pass --force to override.")
+        return 1
+    try:
+        asyncio.run(run())
+    except Exception as exc:
+        print(f"Seed failed: {type(exc).__name__}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
