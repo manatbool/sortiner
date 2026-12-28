@@ -1,0 +1,2103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SORTINER — Roll Call</title>
+
+  <!--
+  ==============================================================================
+  HANDOFF NOTES
+  ==============================================================================
+  Target: React Native (Expo) implementation of the Sortiner Foreman Attendance
+  ("Roll Call") screen. This single-file HTML/CSS/JS prototype is the visual and
+  behavioral specification.
+
+  Do not reuse the innerHTML rendering pattern in React Native; render all text through Text components. Names and numbers will come from an API.
+
+  Shifts are configuration data, never hardcoded in screens. The server computes the current shift using the plant timezone. Attendance is stored per shiftDate + shiftId. A future screen will let the supervisor edit shifts and weekday overrides.
+
+  1. COMPONENT INVENTORY & REACT NATIVE MAPPING
+  ------------------------------------------------------------------------------
+  - .app-header      -> View + Text + Pressable (top bar with brand, title, foreman, shiftDate, active shift, CHANGE SHIFT button)
+  - .summary-strip   -> View + Text (3 .counter blocks + "X of N ready" Text line)
+  - .counter         -> View + Text + inline SVG Icon (Present / Pending / Absent)
+  - .tab-bar         -> ScrollView (horizontal on phone/tablet if needed) / View (column on desktop)
+  - .tab             -> Pressable + Text (group filter tab with count badge)
+  - .banner          -> View + Text + Pressable (error recovery banner with RETRY)
+  - .person-list     -> FlatList (numColumns: 1 phone, 2 tablet, 3 desktop)
+  - .person-card     -> View + Text (name, monospace employeeNo, role) + .status-control
+  - .status-control  -> View (3 equal-width flex columns)
+  - .status-button   -> Pressable + Icon + Text (PRESENT / PENDING / ABSENT)
+  - .empty-state     -> View + Text (framed supportive empty message)
+  - .bottom-bar      -> View + Pressable + .save-indicator (sticky footer on phone/tablet, sidebar footer on desktop)
+  - .save-indicator  -> View + Text (idle / saving / saved / error status)
+  - .modal           -> Modal (solid backdrop View + centered dialog View + Pressable actions; used for bulk confirmation and shift picker)
+
+  2. STATES EACH COMPONENT SUPPORTS
+  ------------------------------------------------------------------------------
+  - .tab:            default (raised bone), pressed (:active), selected (pressed-in --primary)
+  - .status-button:  default (raised bone), pressed (:active), selected-present (--present),
+                     selected-pending (--pending), selected-absent (--absent)
+  - .person-list:    populated (cards rendered), empty (.empty-state rendered)
+  - .banner:         hidden (state.error === false), visible (state.error === true)
+  - .save-indicator: idle ("READY"), saving ("SAVING..."), saved ("SAVED"), error ("NOT SAVED")
+  - .bottom-bar:     bulk action enabled (visible pending people > 0), disabled (visible pending people === 0)
+  - .modal:          closed (hidden), open (blocks background; Confirm Roll Call or Change Shift)
+
+  3. DESIGN TOKENS (EXACT VALUES — NO OTHER COLORS OR TINTS ALLOWED)
+  ------------------------------------------------------------------------------
+  Colors:
+    --bg:      #D8D5CE  (concrete gray — page background)
+    --surface: #EDEAE3  (bone — cards, raised buttons, modal, text on dark fills)
+    --ink:     #24272B  (charcoal — all text, borders, hard shadows, text on --pending)
+    --primary: #3F5F7A  (steel blue — primary CTA, selected tab; text: --surface)
+    --present: #5B7048  (olive green — Present status; text: --surface)
+    --pending: #B58A2E  (ochre — Pending status; text: --ink)
+    --absent:  #9A4A3C  (brick red — Absent status; text: --surface)
+
+  Geometry & Touch:
+    --border-width:      3px
+    --border-width-thin: 2px
+    --shadow-offset:     4px (hard offset shadow, 0 blur; on press translate +4px/+4px, shadow 0)
+    border-radius:       0 (strictly square corners everywhere)
+    --touch-min:         48px (minimum touch target height/width on all devices for gloved hands)
+
+  Spacing Scale:
+    --space-1: 4px, --space-2: 8px, --space-3: 12px, --space-4: 16px, --space-6: 24px
+
+  Typography (System Fonts Only — Offline Safe):
+    --font-label:      13px (heavy uppercase labels)
+    --font-body:       16px (names, roles, body copy)
+    --font-title:      22px (screen title, modal title)
+    --font-big:        32px (summary counters on phone)
+    --font-big-tablet: 40px (summary counters on tablet and desktop)
+    Monospace for employee numbers, counts, and dates/shift times.
+
+  4. DATA FIELDS EACH ELEMENT READS
+  ------------------------------------------------------------------------------
+  - .app-header:     SAMPLE_DATA.foreman.name, SAMPLE_DATA.foreman.role, state.shiftId, state.shiftDate, SHIFTS[]
+  - .summary-strip:  state.people[].status (counts of present, pending, absent, and total)
+  - .tab-bar / .tab: GROUPS constant + count of state.people matching each group
+  - .person-card:    person.id, person.employeeNo, person.name, person.role, person.group, person.status
+  - .status-button:  person.id, person.status
+  - .bottom-bar:     visiblePendingPeople.length, state.activeGroup, state.saveStatus, state.error
+  - .modal (bulk):   visiblePendingPeople.length, state.activeGroup
+  - .modal (shift):  SHIFTS[], state.shiftId, state.shiftDate
+  - .banner:         state.error
+
+  5. RESPONSIVE MAP (Replicate in React Native via useWindowDimensions().width)
+  ------------------------------------------------------------------------------
+  Breakpoints:
+    --bp-tablet:  600px
+    --bp-desktop: 1024px
+
+  A) Phone (width < 600px):
+     - Overall layout: Single column, full width (min tested 320px, zero horizontal page scroll).
+     - .app-header:    Stacked compact rows (brand+title top, foreman+shiftDate+shift+CHANGE SHIFT below).
+     - .summary-strip: Top of content; 3 .counter tiles in a horizontal 3-column row + ready line below.
+     - .tab-bar:       Horizontal row, touch-scrollable (overflow-x: auto) if narrower than tabs.
+     - .person-list:   1-column vertical list (FlatList numColumns={1}) with bottom clearance above sticky bar.
+     - .status-button: 3 equal-width buttons; icon stacked above label (short labels below 360px).
+     - .bottom-bar:    Sticky at bottom of viewport (position: sticky; bottom: 0).
+
+  B) Tablet (600px <= width < 1024px):
+     - Overall layout: Single column flow with wider content spacing.
+     - .app-header:    Horizontal 2-side row (brand+title left, foreman+shiftDate+shift+CHANGE SHIFT right).
+     - .summary-strip: Stays on top; 3 .counter tiles in one row with larger numbers (--font-big-tablet: 40px).
+     - .tab-bar:       Single horizontal row fitting all 5 tabs cleanly without clipping (flex + overflow-x: auto fallback).
+     - .person-list:   2-column grid (FlatList numColumns={2}) with bottom clearance above sticky bar.
+     - .status-button: 3 equal-width buttons with full labels + icons.
+     - .bottom-bar:    Stays sticky at bottom of viewport; button and save indicator side-by-side.
+
+  C) Desktop (width >= 1024px):
+     - Overall layout: Centered container (max-width: 1280px). Two-column grid below header:
+                       Left sidebar fixed 320px | Right main column flexible (1fr), padded by --space-6 horizontally.
+     - .app-header:    Full-width horizontal bar across top of the 1280px container.
+     - Left Sidebar:   Contains .summary-strip (3 .counter tiles stacked vertically),
+                       .tab-bar (vertical list of full-width tabs), and .bottom-bar
+                       (static, not sticky to viewport bottom, button stacked above save indicator).
+     - Right Column:   Contains .banner (when visible) and .person-list in a 3-column grid
+                       (FlatList numColumns={3}) or .empty-state.
+     - .status-button: 3 equal-width buttons; uses short labels between 1024px–1200px to
+                       prevent tight wrapping inside 3-column cards, full labels above 1200px.
+  ==============================================================================
+  -->
+
+  <style>
+    /* DESIGN TOKENS */
+    :root {
+      /* Mandatory 7-color matte industrial palette */
+      --bg: #D8D5CE;       /* concrete gray: page background */
+      --surface: #EDEAE3;  /* bone: cards, rows, raised buttons, modal */
+      --ink: #24272B;      /* charcoal: all text, borders and hard shadows */
+      --primary: #3F5F7A;  /* steel blue: main actions and selected tab */
+      --present: #5B7048;  /* olive green: "Present" status */
+      --pending: #B58A2E;  /* ochre: "Pending" status */
+      --absent: #9A4A3C;   /* brick red: "Absent" status */
+
+      /* Brutalist geometry */
+      --border-width: 3px;
+      --border-width-thin: 2px;
+      --shadow-offset: 4px;
+
+      /* Spacing scale */
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-6: 24px;
+
+      /* Typography scale */
+      --font-label: 13px;
+      --font-body: 16px;
+      --font-title: 22px;
+      --font-big: 32px;
+      --font-big-tablet: 40px;
+
+      /* Touch target minimum (gloved hands) */
+      --touch-min: 48px;
+
+      /* Offline-safe system font stacks */
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+      /* BREAKPOINTS */
+      --bp-tablet: 600px;
+      --bp-desktop: 1024px;
+    }
+
+    /* Reset & base */
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      border-radius: 0;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: var(--font-body);
+      line-height: 1.3;
+      -webkit-tap-highlight-color: var(--bg);
+    }
+
+    button,
+    select {
+      font-family: inherit;
+      color: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    button:focus-visible,
+    select:focus-visible,
+    summary:focus-visible,
+    input:focus-visible {
+      outline: var(--border-width) solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    /* Inline SVG icon base */
+    .icon {
+      display: inline-block;
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+      vertical-align: middle;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2.5;
+      stroke-linecap: square;
+      stroke-linejoin: miter;
+    }
+
+    /* App container: fills viewport on phone/tablet, max 1280px centered on desktop.
+       overflow-x: clip prevents horizontal scroll without breaking position: sticky. */
+    .app-shell {
+      width: 100%;
+      min-height: 100vh;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      overflow-x: clip;
+    }
+
+    /* =========================================================================
+       COMPONENT: .app-header
+       React Native: <View> with <Text> blocks and <Pressable> (CHANGE SHIFT)
+       ========================================================================= */
+    .app-header {
+      background-color: var(--surface);
+      border-bottom: var(--border-width) solid var(--ink);
+      padding: var(--space-3) var(--space-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    .header-brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+      flex-wrap: wrap;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: baseline;
+      gap: var(--space-3);
+      flex-wrap: wrap;
+    }
+
+    .app-name {
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      background-color: var(--ink);
+      color: var(--surface);
+      padding: var(--space-1) var(--space-2);
+      display: inline-block;
+    }
+
+    .closed-badge {
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      background-color: var(--ink);
+      color: var(--surface);
+      padding: var(--space-1) var(--space-2);
+      display: inline-block;
+    }
+
+    .screen-title {
+      margin: 0;
+      font-size: var(--font-title);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .header-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2) var(--space-4);
+      font-size: var(--font-label);
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .meta-item {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-1);
+    }
+
+    .meta-mono {
+      font-family: var(--font-mono);
+      font-weight: 700;
+    }
+
+    .role-badge {
+      border: var(--border-width) solid var(--ink);
+      background-color: var(--bg);
+      padding: 2px var(--space-2);
+      font-size: var(--font-label);
+      font-weight: 900;
+      letter-spacing: 0.06em;
+    }
+
+    .change-shift-button {
+      min-height: var(--touch-min);
+      padding: var(--space-2) var(--space-3);
+      background-color: var(--surface);
+      color: var(--ink);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+      margin-bottom: var(--shadow-offset);
+      margin-right: var(--shadow-offset);
+    }
+
+    .change-shift-button:active {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    /* =========================================================================
+       LAYOUT WRAPPER: .app-main
+       Phone/Tablet: single column flow via flex + display:contents on sidebar
+       Desktop (>= 1024px): 2-column grid (320px sidebar + 1fr content)
+       React Native: conditional layout using useWindowDimensions()
+       ========================================================================= */
+    .app-main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+      padding: var(--space-4);
+      padding-bottom: 0;
+    }
+
+    .sidebar-column {
+      display: contents;
+    }
+
+    .content-column {
+      order: 3;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+      min-width: 0;
+      flex: 1;
+      padding-bottom: var(--space-6);
+    }
+
+    /* =========================================================================
+       COMPONENT: .summary-strip & .counter
+       React Native: <View> container with 3 <View> counters + <Text> ready line
+       ========================================================================= */
+    .summary-strip {
+      order: 1;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    .counters-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-2);
+    }
+
+    .counter {
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      padding: var(--space-2) var(--space-2);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-1);
+      min-width: 0;
+    }
+
+    .counter--present {
+      background-color: var(--present);
+      color: var(--surface);
+    }
+
+    .counter--pending {
+      background-color: var(--pending);
+      color: var(--ink);
+    }
+
+    .counter--absent {
+      background-color: var(--absent);
+      color: var(--surface);
+    }
+
+    .counter-header {
+      display: flex;
+      align-items: center;
+      gap: var(--space-1);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .counter-value {
+      font-family: var(--font-mono);
+      font-size: var(--font-big);
+      font-weight: 900;
+      line-height: 1;
+    }
+
+    .ready-line {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: var(--font-body);
+      font-weight: 900;
+      text-transform: uppercase;
+      padding: var(--space-2) var(--space-3);
+      background-color: var(--surface);
+      border: var(--border-width) solid var(--ink);
+    }
+
+    /* =========================================================================
+       COMPONENT: .tab-bar & .tab
+       React Native: <ScrollView horizontal> (phone/tablet) / <View> (desktop) + <Pressable>
+       ========================================================================= */
+    .tab-bar {
+      order: 2;
+      display: flex;
+      flex-direction: row;
+      gap: var(--space-2);
+      overflow-x: auto;
+      max-width: 100%;
+      /* Extra padding so hard offset shadow & active press translate never clip */
+      padding-bottom: var(--space-2);
+      padding-right: var(--shadow-offset);
+    }
+
+    .tab-bar[hidden] {
+      display: none;
+    }
+
+    .tab {
+      min-height: var(--touch-min);
+      min-width: var(--touch-min);
+      padding: var(--space-2) var(--space-3);
+      border: var(--border-width) solid var(--ink);
+      background-color: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .tab:active {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .tab.is-selected {
+      background-color: var(--primary);
+      color: var(--surface);
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .tab-count {
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      font-weight: 900;
+      padding: 2px var(--space-1);
+      border: var(--border-width-thin) solid currentColor;
+      min-width: 24px;
+      text-align: center;
+    }
+
+    /* =========================================================================
+       COMPONENT: .banner (Error State)
+       React Native: <View> + <Text> + <Pressable>
+       ========================================================================= */
+    .banner {
+      background-color: var(--absent);
+      color: var(--surface);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      padding: var(--space-3) var(--space-4);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+    }
+
+    .banner[hidden] {
+      display: none;
+    }
+
+    .banner-message {
+      margin: 0;
+      font-size: var(--font-body);
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      flex: 1 1 200px;
+    }
+
+    .banner-retry {
+      min-height: var(--touch-min);
+      min-width: 96px;
+      padding: var(--space-2) var(--space-4);
+      background-color: var(--surface);
+      color: var(--ink);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .banner-retry:active {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    /* =========================================================================
+       COMPONENT: .person-list, .person-card, .status-control, .status-button
+       React Native: <FlatList> -> <View> (.person-card) -> <View> (.status-control) -> <Pressable> (.status-button)
+       ========================================================================= */
+    .person-list {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: var(--space-4);
+      padding-right: var(--shadow-offset);
+      padding-bottom: var(--shadow-offset);
+    }
+
+    .person-card {
+      background-color: var(--surface);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      padding: var(--space-3);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: var(--space-3);
+      min-width: 0;
+    }
+
+    .person-info {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-1);
+      min-width: 0;
+    }
+
+    .person-top-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-2);
+      flex-wrap: wrap;
+    }
+
+    .person-name {
+      margin: 0;
+      font-size: var(--font-body);
+      font-weight: 900;
+      word-break: break-word;
+    }
+
+    .person-id {
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      font-weight: 900;
+      background-color: var(--bg);
+      border: var(--border-width-thin) solid var(--ink);
+      padding: 2px var(--space-2);
+      white-space: nowrap;
+    }
+
+    .person-role {
+      margin: 0;
+      font-size: var(--font-label);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .status-control {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-2);
+      padding-bottom: var(--shadow-offset);
+      padding-right: var(--shadow-offset);
+    }
+
+    .status-button {
+      min-height: var(--touch-min);
+      min-width: var(--touch-min);
+      padding: var(--space-2) var(--space-1);
+      border: var(--border-width) solid var(--ink);
+      background-color: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-1);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      text-align: center;
+      line-height: 1.1;
+    }
+
+    .status-button:active {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .status-button.is-selected {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .status-button--present.is-selected {
+      background-color: var(--present);
+      color: var(--surface);
+    }
+
+    .status-button--pending.is-selected {
+      background-color: var(--pending);
+      color: var(--ink);
+    }
+
+    .status-button--absent.is-selected {
+      background-color: var(--absent);
+      color: var(--surface);
+    }
+
+    /* Full vs short label toggling when card width is tight */
+    .label-short {
+      display: none;
+    }
+
+    .label-full {
+      display: inline;
+    }
+
+    @media (max-width: 359px) {
+      .label-full {
+        display: none;
+      }
+      .label-short {
+        display: inline;
+      }
+    }
+
+    /* =========================================================================
+       COMPONENT: .empty-state
+       React Native: <View> + <Text>
+       ========================================================================= */
+    .empty-state {
+      background-color: var(--surface);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      padding: var(--space-6) var(--space-4);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--space-2);
+    }
+
+    .empty-state-title {
+      margin: 0;
+      font-size: var(--font-title);
+      font-weight: 900;
+      text-transform: uppercase;
+    }
+
+    .empty-state-hint {
+      margin: 0;
+      font-size: var(--font-body);
+    }
+
+    /* =========================================================================
+       COMPONENT: .bottom-bar & .save-indicator
+       React Native: <View> + <Pressable> + <Text>
+       Sticky at bottom of viewport on phone and tablet; static inside sidebar on desktop
+       ========================================================================= */
+    .bottom-bar {
+      order: 4;
+      position: sticky;
+      bottom: 0;
+      z-index: 10;
+      margin: 0 calc(var(--space-4) * -1) 0;
+      padding: var(--space-3) var(--space-4);
+      background-color: var(--bg);
+      border-top: var(--border-width) solid var(--ink);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+    }
+
+    .bulk-button {
+      width: 100%;
+      min-height: var(--touch-min);
+      padding: var(--space-3) var(--space-4);
+      background-color: var(--primary);
+      color: var(--surface);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      font-size: var(--font-body);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
+    }
+
+    .bulk-button:active {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .bulk-button:disabled {
+      background-color: var(--surface);
+      color: var(--ink);
+      box-shadow: none;
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      cursor: not-allowed;
+    }
+
+    .save-indicator {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+      padding: var(--space-1) var(--space-2);
+      border: var(--border-width-thin) solid var(--ink);
+      background-color: var(--surface);
+      color: var(--ink);
+      align-self: flex-start;
+    }
+
+    .save-indicator.is-saving {
+      background-color: var(--pending);
+      color: var(--ink);
+    }
+
+    .save-indicator.is-saved {
+      background-color: var(--present);
+      color: var(--surface);
+    }
+
+    .save-indicator.is-error {
+      background-color: var(--absent);
+      color: var(--surface);
+    }
+
+    /* =========================================================================
+       COMPONENT: .modal
+       React Native: <Modal> with solid backdrop <View> + dialog <View> + <Pressable>
+       ========================================================================= */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background-color: var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: var(--space-4);
+    }
+
+    .modal-backdrop[hidden] {
+      display: none;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      background-color: var(--surface);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      padding: var(--space-6) var(--space-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: var(--font-title);
+      font-weight: 900;
+      text-transform: uppercase;
+    }
+
+    .modal-body {
+      margin: 0;
+      font-size: var(--font-body);
+    }
+
+    .modal-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-3);
+      padding-bottom: var(--shadow-offset);
+      padding-right: var(--shadow-offset);
+    }
+
+    .modal-actions--single {
+      grid-template-columns: 1fr;
+    }
+
+    .modal-button {
+      min-height: var(--touch-min);
+      padding: var(--space-3) var(--space-4);
+      border: var(--border-width) solid var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      font-size: var(--font-body);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .modal-button:active {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .modal-button--cancel {
+      background-color: var(--surface);
+      color: var(--ink);
+    }
+
+    .modal-button--confirm {
+      background-color: var(--primary);
+      color: var(--surface);
+    }
+
+    .shift-options {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+      padding-bottom: var(--shadow-offset);
+      padding-right: var(--shadow-offset);
+    }
+
+    .shift-options[hidden] {
+      display: none;
+    }
+
+    .shift-option-button {
+      width: 100%;
+      min-height: var(--touch-min);
+      padding: var(--space-3) var(--space-4);
+      border: var(--border-width) solid var(--ink);
+      background-color: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      text-align: left;
+      font-weight: 900;
+      text-transform: uppercase;
+    }
+
+    .shift-option-button:active {
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .shift-option-button.is-selected {
+      background-color: var(--primary);
+      color: var(--surface);
+      transform: translate(var(--shadow-offset), var(--shadow-offset));
+      box-shadow: none;
+    }
+
+    .shift-option-name {
+      font-size: var(--font-body);
+    }
+
+    .shift-option-hours {
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      white-space: nowrap;
+    }
+
+    /* =========================================================================
+       DEMO ONLY - not part of the product
+       ========================================================================= */
+    .demo-controls {
+      margin: var(--space-4);
+      border: var(--border-width) solid var(--ink);
+      background-color: var(--surface);
+    }
+
+    .demo-controls summary {
+      min-height: var(--touch-min);
+      padding: var(--space-2) var(--space-4);
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+    }
+
+    .demo-controls summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .demo-controls-body {
+      border-top: var(--border-width) solid var(--ink);
+      padding: var(--space-3) var(--space-4);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-4);
+    }
+
+    .demo-checkbox-label {
+      min-height: var(--touch-min);
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+      font-size: var(--font-body);
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .demo-checkbox-label input {
+      width: 24px;
+      height: 24px;
+      margin: 0;
+      accent-color: var(--primary);
+    }
+
+    .demo-select-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2);
+      font-size: var(--font-body);
+      font-weight: 700;
+    }
+
+    .demo-select {
+      min-height: var(--touch-min);
+      padding: var(--space-2) var(--space-3);
+      background-color: var(--surface);
+      color: var(--ink);
+      border: var(--border-width) solid var(--ink);
+      font-family: var(--font-mono);
+      font-size: var(--font-label);
+      font-weight: 900;
+      text-transform: uppercase;
+    }
+
+    /* =========================================================================
+       BREAKPOINT: TABLET (600px to 1023px)
+       ========================================================================= */
+    @media (min-width: 600px) {
+      .app-header {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding: var(--space-4) var(--space-6);
+      }
+
+      .app-main {
+        padding: var(--space-6);
+        padding-bottom: 0;
+      }
+
+      .counter {
+        padding: var(--space-3) var(--space-4);
+      }
+
+      .counter-value {
+        font-size: var(--font-big-tablet);
+      }
+
+      /* Tablet tab bar: fits all 5 tabs in one row without clipping, with horizontal scroll fallback */
+      .tab-bar {
+        display: flex;
+        flex-direction: row;
+        overflow-x: auto;
+        gap: var(--space-2);
+      }
+
+      .tab {
+        flex: 1 0 auto;
+        justify-content: center;
+        padding: var(--space-2) var(--space-2);
+        gap: var(--space-1);
+      }
+
+      .person-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .bottom-bar {
+        margin: 0 calc(var(--space-6) * -1) 0;
+        padding: var(--space-4) var(--space-6);
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-4);
+      }
+
+      .bulk-button {
+        width: auto;
+        flex: 1;
+        max-width: 440px;
+      }
+
+      .save-indicator {
+        align-self: center;
+      }
+
+      .demo-controls {
+        margin: var(--space-6);
+      }
+    }
+
+    /* =========================================================================
+       BREAKPOINT: DESKTOP (1024px and up)
+       Two-column layout: 320px left sidebar + 3-column right card grid
+       Centered with max-width: 1280px
+       ========================================================================= */
+    @media (min-width: 1024px) {
+      .app-shell {
+        max-width: 1280px;
+      }
+
+      .app-header {
+        border-left: var(--border-width) solid var(--ink);
+        border-right: var(--border-width) solid var(--ink);
+      }
+
+      .app-main {
+        display: grid;
+        grid-template-columns: 320px minmax(0, 1fr);
+        gap: var(--space-6);
+        align-items: start;
+        padding: var(--space-6);
+      }
+
+      .sidebar-column {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-6);
+        position: sticky;
+        top: var(--space-4);
+      }
+
+      .summary-strip,
+      .tab-bar,
+      .content-column,
+      .bottom-bar {
+        order: initial;
+      }
+
+      .content-column {
+        padding-bottom: 0;
+      }
+
+      .counters-grid {
+        grid-template-columns: 1fr;
+        gap: var(--space-3);
+      }
+
+      .counter {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .tab-bar {
+        display: flex;
+        flex-direction: column;
+        overflow-x: visible;
+        gap: var(--space-2);
+        padding-bottom: var(--shadow-offset);
+      }
+
+      .tab {
+        flex: 0 0 auto;
+        width: 100%;
+        padding: var(--space-2) var(--space-3);
+        gap: var(--space-2);
+        justify-content: space-between;
+      }
+
+      .bottom-bar {
+        position: static;
+        margin: 0;
+        padding: 0;
+        border-top: none;
+        background-color: var(--bg);
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-3);
+      }
+
+      .bulk-button {
+        width: 100%;
+        max-width: none;
+      }
+
+      .save-indicator {
+        align-self: flex-start;
+      }
+
+      .person-list {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .demo-controls {
+        margin: var(--space-6);
+      }
+    }
+
+    /* Compact labels on tighter 3-column desktop widths (1024px - 1200px) */
+    @media (min-width: 1024px) and (max-width: 1200px) {
+      .status-control {
+        gap: var(--space-1);
+      }
+      .label-full {
+        display: none;
+      }
+      .label-short {
+        display: inline;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- COMPONENT: .app-header | React Native: View + Text + Pressable -->
+    <header class="app-header" id="app-header"></header>
+
+    <main class="app-main">
+      <!-- Left sidebar on desktop; display:contents on phone & tablet -->
+      <aside class="sidebar-column" aria-label="Attendance summary and filters">
+        <!-- COMPONENT: .summary-strip | React Native: View + Text -->
+        <section class="summary-strip" id="summary-strip" aria-label="Attendance counters"></section>
+
+        <!-- COMPONENT: .tab-bar | React Native: ScrollView / View + Pressable -->
+        <nav class="tab-bar" id="tab-bar" role="tablist" aria-label="Work groups"></nav>
+
+        <!-- COMPONENT: .bottom-bar | React Native: View + Pressable + Text -->
+        <div class="bottom-bar" id="bottom-bar">
+          <button type="button" class="bulk-button" id="bulk-present-btn">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <polyline points="4 12 10 18 20 6"></polyline>
+            </svg>
+            <span>MARK ALL VISIBLE AS PRESENT</span>
+          </button>
+          <div class="save-indicator" id="save-indicator" role="status" aria-live="polite"></div>
+        </div>
+      </aside>
+
+      <!-- Right column on desktop; main flow on phone & tablet -->
+      <section class="content-column" aria-label="Crew roll call list">
+        <!-- COMPONENT: .banner | React Native: View + Text + Pressable -->
+        <div class="banner" id="error-banner" role="alert" hidden>
+          <p class="banner-message">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18"></rect>
+              <line x1="12" y1="8" x2="12" y2="13"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            <span>Could not save. Your change was kept on screen. Retry.</span>
+          </p>
+          <button type="button" class="banner-retry" id="retry-btn">RETRY</button>
+        </div>
+
+        <!-- COMPONENT: .person-list / .empty-state | React Native: FlatList / View -->
+        <div id="person-list-container"></div>
+      </section>
+    </main>
+
+    <!-- DEMO ONLY - not part of the product -->
+    <details class="demo-controls">
+      <summary>
+        <span>DEMO CONTROLS</span>
+        <span>[EXPAND / COLLAPSE]</span>
+      </summary>
+      <div class="demo-controls-body">
+        <label class="demo-checkbox-label">
+          <input type="checkbox" id="demo-error-toggle" />
+          <span>Simulate connection error</span>
+        </label>
+        <label class="demo-checkbox-label">
+          <input type="checkbox" id="demo-empty-toggle" />
+          <span>Show empty list</span>
+        </label>
+        <label class="demo-checkbox-label">
+          <input type="checkbox" id="demo-holiday-toggle" />
+          <span>Simulate holiday</span>
+        </label>
+        <label class="demo-select-group" for="demo-time-select">
+          <span>Simulate time:</span>
+          <select id="demo-time-select" class="demo-select">
+            <option value="live">Real clock</option>
+            <option value="2026-12-26T12:00:00">Saturday 12:00</option>
+            <option value="2026-12-18T23:30:00">Friday 23:30</option>
+            <option value="2026-12-28T00:30:00">Monday 00:30</option>
+            <option value="2026-12-28T01:30:00">Monday 01:30</option>
+            <option value="2026-12-29T10:00:00">Tuesday 10:00</option>
+            <option value="2026-12-29T16:00:00">Tuesday 16:00</option>
+            <option value="2026-12-29T23:30:00">Tuesday 23:30</option>
+            <option value="2026-12-30T02:00:00">Wednesday 02:00</option>
+          </select>
+        </label>
+      </div>
+    </details>
+  </div>
+
+  <!-- COMPONENT: .modal (Bulk confirmation) | React Native: Modal + View + Text + Pressable -->
+  <div class="modal-backdrop" id="confirm-modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 class="modal-title" id="modal-title">CONFIRM ROLL CALL</h2>
+      <p class="modal-body" id="modal-body"></p>
+      <div class="modal-actions">
+        <button type="button" class="modal-button modal-button--cancel" id="modal-cancel-btn">CANCEL</button>
+        <button type="button" class="modal-button modal-button--confirm" id="modal-confirm-btn">CONFIRM</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- COMPONENT: .modal (Shift switcher) | React Native: Modal + View + Text + Pressable -->
+  <div class="modal-backdrop" id="shift-modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="shift-modal-title">
+      <h2 class="modal-title" id="shift-modal-title">CHANGE SHIFT</h2>
+      <p class="modal-body" id="shift-modal-body">Select the active shift for this roll call. Switching shifts resets attendance entries to pending.</p>
+      <div class="shift-options" id="shift-options"></div>
+      <div class="modal-actions modal-actions--single">
+        <button type="button" class="modal-button modal-button--cancel" id="shift-modal-cancel-btn">CANCEL</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // SHIFT CONFIG - fictional, replace with API data
+    // =========================================================================
+    const SHIFTS = [
+      {
+        id: "1",
+        name: "DAY",
+        start: "07:00",
+        end: "15:00",
+        crossesMidnight: false,
+        weekdayOverrides: {}
+      },
+      {
+        id: "2",
+        name: "AFTERNOON",
+        start: "15:00",
+        end: "23:00",
+        crossesMidnight: false,
+        weekdayOverrides: {}
+      },
+      {
+        id: "3",
+        name: "NIGHT",
+        start: "23:00",
+        end: "07:00",
+        crossesMidnight: true,
+        weekdayOverrides: {
+          MON: { start: "01:00" }
+        }
+      }
+    ];
+
+    const WEEKLY_SCHEDULE = {
+      MON: { open: true, shiftIds: ["3", "1", "2"], startsNightShift: true },
+      TUE: { open: true, shiftIds: ["1", "2", "3"], startsNightShift: true },
+      WED: { open: true, shiftIds: ["1", "2", "3"], startsNightShift: true },
+      THU: { open: true, shiftIds: ["1", "2", "3"], startsNightShift: true },
+      FRI: { open: true, shiftIds: ["1", "2"], startsNightShift: false },
+      SAT: { open: false, shiftIds: [], startsNightShift: false },
+      SUN: { open: false, shiftIds: [], startsNightShift: false }
+    };
+
+    const CALENDAR_EXCEPTIONS = [
+      { date: "2026-01-01", mode: "closed", label: "New Year's Day" },
+      { date: "2026-12-25", mode: "closed", label: "Christmas Day" }
+    ];
+
+    // =========================================================================
+    // SAMPLE DATA - fictional, replace with API data
+    // =========================================================================
+    const SAMPLE_DATA = {
+      foreman: {
+        name: "Tomas Herrera",
+        role: "FOREMAN",
+        employeeNo: "F-012"
+      },
+      people: [
+        // 3 Laser Operators (LASER)
+        { id: "p-01", employeeNo: "ST-104", name: "Nadia Kowalski", role: "Laser Operator", group: "LASER", status: "pending" },
+        { id: "p-02", employeeNo: "ST-109", name: "Ramon Delgado", role: "Laser Operator", group: "LASER", status: "pending" },
+        { id: "p-03", employeeNo: "ST-115", name: "Hector Valdes", role: "Laser Operator", group: "LASER", status: "pending" },
+
+        // 6 Packers (PACKING)
+        { id: "p-04", employeeNo: "ST-201", name: "Elena Morales", role: "Packer", group: "PACKING", status: "pending" },
+        { id: "p-05", employeeNo: "ST-208", name: "Samuel Okafor", role: "Packer", group: "PACKING", status: "pending" },
+        { id: "p-06", employeeNo: "ST-214", name: "Lucia Benitez", role: "Packer", group: "PACKING", status: "pending" },
+        { id: "p-07", employeeNo: "ST-219", name: "David Lindholm", role: "Packer", group: "PACKING", status: "pending" },
+        { id: "p-08", employeeNo: "ST-223", name: "Patricia Navarro", role: "Packer", group: "PACKING", status: "pending" },
+        { id: "p-09", employeeNo: "ST-230", name: "Omar Farouk", role: "Packer", group: "PACKING", status: "pending" },
+
+        // 2 Forklift Operators (FORKLIFT)
+        { id: "p-10", employeeNo: "ST-305", name: "Jorge Paredes", role: "Forklift Operator", group: "FORKLIFT", status: "pending" },
+        { id: "p-11", employeeNo: "ST-312", name: "Marek Zielinski", role: "Forklift Operator", group: "FORKLIFT", status: "pending" },
+
+        // 2 Crane Operators (CRANE)
+        { id: "p-12", employeeNo: "ST-402", name: "Clara Solis", role: "Crane Operator", group: "CRANE", status: "pending" },
+        { id: "p-13", employeeNo: "ST-407", name: "Victor Alarcon", role: "Crane Operator", group: "CRANE", status: "pending" }
+      ]
+    };
+
+    const GROUPS = ["ALL", "LASER", "PACKING", "FORKLIFT", "CRANE"];
+    const WEEKDAY_CODES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+    const MONTH_CODES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+    // Inline SVG icons (offline-safe; map to react-native-svg in Expo)
+    const ICONS = {
+      present: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 12 10 18 20 6"></polyline></svg>',
+      pending: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16"></rect><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="12" x2="15" y2="15"></line></svg>',
+      absent: '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>'
+    };
+
+    // =========================================================================
+    // SHIFT & DATE HELPERS
+    // =========================================================================
+    function toMinutes(timeStr) {
+      const parts = timeStr.split(":");
+      return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+    }
+
+    function toISODate(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+      return y + "-" + m + "-" + d;
+    }
+
+    function parseISODate(isoDate) {
+      const parts = isoDate.split("-");
+      return new Date(
+        parseInt(parts[0], 10),
+        parseInt(parts[1], 10) - 1,
+        parseInt(parts[2], 10)
+      );
+    }
+
+    function formatShiftDate(isoDate) {
+      const date = parseISODate(isoDate);
+      const dayName = WEEKDAY_CODES[date.getDay()];
+      const dayNum = String(date.getDate()).padStart(2, "0");
+      const monthName = MONTH_CODES[date.getMonth()];
+      const year = date.getFullYear();
+      return dayName + " " + dayNum + " " + monthName + " " + year;
+    }
+
+    function getShiftHoursForDate(shift, date) {
+      const weekday = WEEKDAY_CODES[date.getDay()];
+      const override = shift.weekdayOverrides && shift.weekdayOverrides[weekday];
+      return {
+        start: override && override.start ? override.start : shift.start,
+        end: override && override.end ? override.end : shift.end
+      };
+    }
+
+    function getEffectiveClockDate() {
+      return demoFlags.simulatedTime === "live"
+        ? new Date()
+        : new Date(demoFlags.simulatedTime);
+    }
+
+    function isDateClosedByException(isoDate, referenceDate) {
+      const hasException = CALENDAR_EXCEPTIONS.some(function (entry) {
+        return entry.date === isoDate && entry.mode === "closed";
+      });
+      if (hasException) {
+        return true;
+      }
+      if (demoFlags.simulateHoliday && referenceDate && isoDate === toISODate(referenceDate)) {
+        return true;
+      }
+      return false;
+    }
+
+    function getClosedException(date) {
+      const isoDate = toISODate(date);
+      const entry = CALENDAR_EXCEPTIONS.find(function (item) {
+        return item.date === isoDate && item.mode === "closed";
+      });
+      if (entry) {
+        return entry;
+      }
+      if (demoFlags.simulateHoliday) {
+        return { date: isoDate, mode: "closed", label: "Scheduled Plant Holiday" };
+      }
+      return null;
+    }
+
+    // Returns { shift, shiftId, shiftDate, start, end } for the active shift at `date`, or null when closed
+    function getCurrentShift(date) {
+      const todayISO = toISODate(date);
+      const todayWeekday = WEEKDAY_CODES[date.getDay()];
+      const todaySchedule = WEEKLY_SCHEDULE[todayWeekday];
+      const nowMins = date.getHours() * 60 + date.getMinutes();
+
+      if (!todaySchedule || !todaySchedule.open || isDateClosedByException(todayISO, date)) {
+        return null;
+      }
+
+      // 1. Check same-day shifts configured for today (including Monday 01:00–07:00 override)
+      for (let i = 0; i < SHIFTS.length; i++) {
+        const shift = SHIFTS[i];
+        if (todaySchedule.shiftIds.indexOf(shift.id) === -1) {
+          continue;
+        }
+        const hours = getShiftHoursForDate(shift, date);
+        const startM = toMinutes(hours.start);
+        const endM = toMinutes(hours.end);
+        if (startM < endM && nowMins >= startM && nowMins < endM) {
+          return {
+            shift: shift,
+            shiftId: shift.id,
+            shiftDate: todayISO,
+            start: hours.start,
+            end: hours.end
+          };
+        }
+      }
+
+      // 2. Check midnight-crossing shifts starting today (e.g. Mon–Thu 23:00–23:59; closed Fri 23:00+)
+      if (todaySchedule.startsNightShift) {
+        for (let i = 0; i < SHIFTS.length; i++) {
+          const shift = SHIFTS[i];
+          if (shift.crossesMidnight) {
+            const startM = toMinutes(shift.start);
+            if (nowMins >= startM) {
+              return {
+                shift: shift,
+                shiftId: shift.id,
+                shiftDate: todayISO,
+                start: shift.start,
+                end: shift.end
+              };
+            }
+          }
+        }
+      }
+
+      // 3. Check midnight-crossing shifts that started yesterday (e.g. Wednesday 02:00 -> Tuesday shiftDate)
+      const yesterday = new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
+      const yesterdayISO = toISODate(yesterday);
+      const yesterdayWeekday = WEEKDAY_CODES[yesterday.getDay()];
+      const yesterdaySchedule = WEEKLY_SCHEDULE[yesterdayWeekday];
+
+      if (
+        yesterdaySchedule &&
+        yesterdaySchedule.open &&
+        yesterdaySchedule.startsNightShift &&
+        !isDateClosedByException(yesterdayISO, date)
+      ) {
+        for (let i = 0; i < SHIFTS.length; i++) {
+          const shift = SHIFTS[i];
+          if (shift.crossesMidnight) {
+            const endM = toMinutes(shift.end);
+            if (nowMins < endM) {
+              return {
+                shift: shift,
+                shiftId: shift.id,
+                shiftDate: yesterdayISO,
+                start: shift.start,
+                end: shift.end
+              };
+            }
+          }
+        }
+      }
+
+      // Outside all open shift windows (e.g. Monday before 01:00, Friday 23:00 onward)
+      return null;
+    }
+
+    function getNextOpening(date) {
+      const nowMins = date.getHours() * 60 + date.getMinutes();
+
+      for (let dayOffset = 0; dayOffset <= 14; dayOffset++) {
+        const candidate = new Date(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset);
+        const candidateISO = toISODate(candidate);
+        const weekday = WEEKDAY_CODES[candidate.getDay()];
+        const sched = WEEKLY_SCHEDULE[weekday];
+
+        if (!sched || !sched.open || isDateClosedByException(candidateISO, date)) {
+          continue;
+        }
+
+        const starts = [];
+        for (let i = 0; i < SHIFTS.length; i++) {
+          const shift = SHIFTS[i];
+          if (sched.shiftIds.indexOf(shift.id) !== -1) {
+            const hours = getShiftHoursForDate(shift, candidate);
+            const startM = toMinutes(hours.start);
+            const endM = toMinutes(hours.end);
+            if (startM < endM) {
+              starts.push({ mins: startM, time: hours.start });
+            }
+          }
+          if (sched.startsNightShift && shift.crossesMidnight) {
+            starts.push({ mins: toMinutes(shift.start), time: shift.start });
+          }
+        }
+
+        starts.sort(function (a, b) {
+          return a.mins - b.mins;
+        });
+
+        for (let j = 0; j < starts.length; j++) {
+          if (dayOffset === 0 && starts[j].mins <= nowMins) {
+            continue;
+          }
+          return weekday + " " + starts[j].time;
+        }
+      }
+
+      return "MON 01:00";
+    }
+
+    function getShiftById(shiftId) {
+      return SHIFTS.find(function (s) {
+        return s.id === shiftId;
+      }) || SHIFTS[0];
+    }
+
+    function formatShiftLabel(shift, isoDate) {
+      const hours = getShiftHoursForDate(shift, parseISODate(isoDate));
+      return "SHIFT " + shift.id + " · " + shift.name + " · " + hours.start + "–" + hours.end;
+    }
+
+    // =========================================================================
+    // SINGLE STATE OBJECT
+    // =========================================================================
+    // DEMO ONLY - not part of the product
+    const demoFlags = {
+      simulateError: false,
+      showEmpty: false,
+      simulateHoliday: false,
+      simulatedTime: "live"
+    };
+
+    const initialClockDate = getEffectiveClockDate();
+    const initialShift = getCurrentShift(initialClockDate);
+
+    const state = {
+      people: SAMPLE_DATA.people.map(function (person) {
+        return Object.assign({}, person);
+      }),
+      activeGroup: "ALL",
+      saveStatus: "idle", // "idle" | "saving" | "saved" | "error"
+      error: false,
+      shiftId: initialShift ? initialShift.shiftId : null,
+      shiftDate: initialShift ? initialShift.shiftDate : toISODate(initialClockDate)
+    };
+
+    let saveTimer = null;
+
+    // =========================================================================
+    // HELPER FUNCTIONS
+    // =========================================================================
+    function getActivePeoplePool() {
+      if (demoFlags.showEmpty) {
+        return [];
+      }
+      return state.people;
+    }
+
+    function getVisiblePeople() {
+      const pool = getActivePeoplePool();
+      if (state.activeGroup === "ALL") {
+        return pool;
+      }
+      return pool.filter(function (person) {
+        return person.group === state.activeGroup;
+      });
+    }
+
+    function getVisiblePendingPeople() {
+      return getVisiblePeople().filter(function (person) {
+        return person.status === "pending";
+      });
+    }
+
+    function getCounts(list) {
+      return list.reduce(
+        function (acc, person) {
+          if (person.status === "present") acc.present += 1;
+          else if (person.status === "pending") acc.pending += 1;
+          else if (person.status === "absent") acc.absent += 1;
+          return acc;
+        },
+        { present: 0, pending: 0, absent: 0 }
+      );
+    }
+
+    function triggerSave() {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+      }
+      state.saveStatus = "saving";
+      render();
+
+      saveTimer = setTimeout(function () {
+        if (demoFlags.simulateError) {
+          state.saveStatus = "error";
+          state.error = true;
+        } else {
+          state.saveStatus = "saved";
+          state.error = false;
+        }
+        render();
+      }, 300);
+    }
+
+    // =========================================================================
+    // CORE STATE MUTATION FUNCTIONS
+    // =========================================================================
+    function setStatus(personId, status) {
+      if (state.shiftId === null) {
+        return;
+      }
+      if (status !== "present" && status !== "pending" && status !== "absent") {
+        return;
+      }
+      const person = state.people.find(function (p) {
+        return p.id === personId;
+      });
+      if (!person || person.status === status) {
+        return;
+      }
+      person.status = status;
+      triggerSave();
+    }
+
+    function setGroup(group) {
+      if (GROUPS.indexOf(group) === -1) {
+        return;
+      }
+      state.activeGroup = group;
+      render();
+    }
+
+    function setShift(shiftId, shiftDate) {
+      const nextShiftId = shiftId === null ? null : getShiftById(shiftId).id;
+      const nextDate = shiftDate || state.shiftDate;
+      const changed = state.shiftId !== nextShiftId || state.shiftDate !== nextDate;
+
+      state.shiftId = nextShiftId;
+      state.shiftDate = nextDate;
+
+      if (changed) {
+        if (saveTimer) {
+          clearTimeout(saveTimer);
+          saveTimer = null;
+        }
+        state.people.forEach(function (person) {
+          person.status = "pending";
+        });
+        state.saveStatus = "idle";
+        state.error = false;
+      }
+
+      render();
+    }
+
+    function applyResolvedShift(clockDate) {
+      const resolved = getCurrentShift(clockDate);
+      if (resolved === null) {
+        setShift(null, toISODate(clockDate));
+      } else {
+        setShift(resolved.shiftId, resolved.shiftDate);
+      }
+    }
+
+    function markAllVisiblePresent() {
+      if (state.shiftId === null) {
+        return;
+      }
+      const visiblePending = getVisiblePendingPeople();
+      if (visiblePending.length === 0) {
+        return;
+      }
+      visiblePending.forEach(function (person) {
+        person.status = "present";
+      });
+      triggerSave();
+    }
+
+    // =========================================================================
+    // RENDER FUNCTIONS (Mapped to future React Native components)
+    // =========================================================================
+
+    // React Native: <View> (.app-header) with <Text> and <Pressable>
+    function renderHeader() {
+      const el = document.getElementById("app-header");
+      let shiftMarkup;
+      if (state.shiftId === null) {
+        const nextOpening = getNextOpening(getEffectiveClockDate());
+        shiftMarkup =
+          '<span class="meta-item">' +
+            '<span class="closed-badge">PLANT CLOSED</span>' +
+            '<span class="meta-mono">OPENS ' + nextOpening + '</span>' +
+          '</span>';
+      } else {
+        const activeShift = getShiftById(state.shiftId);
+        shiftMarkup = '<span class="meta-item meta-mono">' + formatShiftLabel(activeShift, state.shiftDate) + '</span>';
+      }
+
+      el.innerHTML =
+        '<div class="header-brand-row">' +
+          '<div class="brand-group">' +
+            '<span class="app-name">SORTINER</span>' +
+            '<h1 class="screen-title">ROLL CALL</h1>' +
+          '</div>' +
+        '</div>' +
+        '<div class="header-meta">' +
+          '<span class="meta-item">' +
+            '<span class="role-badge">' + SAMPLE_DATA.foreman.role + '</span>' +
+            '<span>' + SAMPLE_DATA.foreman.name + '</span>' +
+          '</span>' +
+          shiftMarkup +
+          '<span class="meta-item meta-mono">' + formatShiftDate(state.shiftDate) + '</span>' +
+          '<button type="button" class="change-shift-button" id="change-shift-btn">CHANGE SHIFT</button>' +
+        '</div>';
+    }
+
+    // React Native: <View> (.summary-strip) with 3 <View> (.counter) + <Text>
+    function renderSummaryStrip() {
+      const el = document.getElementById("summary-strip");
+      const isClosed = state.shiftId === null;
+      const pool = getActivePeoplePool();
+      const counts = getCounts(pool);
+      const total = pool.length;
+
+      const presentVal = isClosed ? "-" : counts.present;
+      const pendingVal = isClosed ? "-" : counts.pending;
+      const absentVal = isClosed ? "-" : counts.absent;
+      const readyText = isClosed ? "NO SHIFT" : counts.present + " of " + total + " ready";
+
+      el.innerHTML =
+        '<div class="counters-grid">' +
+          '<div class="counter counter--present">' +
+            '<span class="counter-header">' + ICONS.present + '<span>PRESENT</span></span>' +
+            '<span class="counter-value">' + presentVal + '</span>' +
+          '</div>' +
+          '<div class="counter counter--pending">' +
+            '<span class="counter-header">' + ICONS.pending + '<span>PENDING</span></span>' +
+            '<span class="counter-value">' + pendingVal + '</span>' +
+          '</div>' +
+          '<div class="counter counter--absent">' +
+            '<span class="counter-header">' + ICONS.absent + '<span>ABSENT</span></span>' +
+            '<span class="counter-value">' + absentVal + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<p class="ready-line">' + readyText + '</p>';
+    }
+
+    // React Native: <ScrollView horizontal> / <View> (.tab-bar) with <Pressable> (.tab)
+    function renderTabBar() {
+      const el = document.getElementById("tab-bar");
+      if (state.shiftId === null) {
+        el.hidden = true;
+        el.innerHTML = "";
+        return;
+      }
+
+      el.hidden = false;
+      const pool = getActivePeoplePool();
+
+      el.innerHTML = GROUPS.map(function (group) {
+        const count =
+          group === "ALL"
+            ? pool.length
+            : pool.filter(function (p) { return p.group === group; }).length;
+        const isSelected = state.activeGroup === group;
+        return (
+          '<button type="button" class="tab' + (isSelected ? ' is-selected' : '') + '"' +
+          ' role="tab" aria-selected="' + (isSelected ? 'true' : 'false') + '"' +
+          ' data-group="' + group + '">' +
+            '<span>' + group + '</span>' +
+            '<span class="tab-count">' + count + '</span>' +
+          '</button>'
+        );
+      }).join("");
+    }
+
+    // React Native: <FlatList> (.person-list) or <View> (.empty-state)
+    function renderPersonList() {
+      const container = document.getElementById("person-list-container");
+
+      if (state.shiftId === null) {
+        const clockDate = getEffectiveClockDate();
+        const nextOpening = getNextOpening(clockDate);
+        const exception = getClosedException(clockDate);
+        const exceptionMarkup = exception
+          ? '<p class="empty-state-hint">Holiday: ' + exception.label + '.</p>'
+          : "";
+
+        container.innerHTML =
+          '<div class="empty-state">' +
+            '<h2 class="empty-state-title">PLANT CLOSED</h2>' +
+            '<p class="empty-state-hint">No shift is running right now. Next opening: ' + nextOpening + '.</p>' +
+            exceptionMarkup +
+          '</div>';
+        return;
+      }
+
+      const visible = getVisiblePeople();
+
+      if (visible.length === 0) {
+        // React Native: <View> (.empty-state) + <Text>
+        container.innerHTML =
+          '<div class="empty-state">' +
+            '<h2 class="empty-state-title">No people in this group yet.</h2>' +
+            '<p class="empty-state-hint">Switch to another group tab or check with your supervisor if someone should be added to today\'s roster.</p>' +
+          '</div>';
+        return;
+      }
+
+      const cardsHtml = visible.map(function (person) {
+        return (
+          // React Native: <View> (.person-card)
+          '<article class="person-card" data-person-id="' + person.id + '">' +
+            '<div class="person-info">' +
+              '<div class="person-top-row">' +
+                '<h2 class="person-name">' + person.name + '</h2>' +
+                '<span class="person-id">' + person.employeeNo + '</span>' +
+              '</div>' +
+              '<p class="person-role">' + person.role + '</p>' +
+            '</div>' +
+            // React Native: <View> (.status-control) with 3 <Pressable> (.status-button)
+            '<div class="status-control" role="group" aria-label="Status for ' + person.name + '">' +
+              renderStatusButton(person.id, "present", "PRESENT", "PRES", person.status === "present") +
+              renderStatusButton(person.id, "pending", "PENDING", "PEND", person.status === "pending") +
+              renderStatusButton(person.id, "absent", "ABSENT", "ABS", person.status === "absent") +
+            '</div>' +
+          '</article>'
+        );
+      }).join("");
+
+      container.innerHTML = '<div class="person-list">' + cardsHtml + '</div>';
+    }
+
+    // React Native: <Pressable> (.status-button) + SVG + <Text>
+    function renderStatusButton(personId, statusKey, fullLabel, shortLabel, isSelected) {
+      return (
+        '<button type="button"' +
+        ' class="status-button status-button--' + statusKey + (isSelected ? ' is-selected' : '') + '"' +
+        ' aria-pressed="' + (isSelected ? 'true' : 'false') + '"' +
+        ' data-person-id="' + personId + '"' +
+        ' data-status="' + statusKey + '">' +
+          ICONS[statusKey] +
+          '<span class="label-full">' + fullLabel + '</span>' +
+          '<span class="label-short" aria-hidden="true">' + shortLabel + '</span>' +
+        '</button>'
+      );
+    }
+
+    // React Native: <View> (.bottom-bar) + <Pressable> + <Text> (.save-indicator)
+    function renderBottomBarAndBanner() {
+      const visiblePending = getVisiblePendingPeople();
+      const bulkBtn = document.getElementById("bulk-present-btn");
+      bulkBtn.disabled = state.shiftId === null || visiblePending.length === 0;
+
+      const indicator = document.getElementById("save-indicator");
+      indicator.className = "save-indicator";
+      if (state.saveStatus === "saving") {
+        indicator.classList.add("is-saving");
+        indicator.textContent = "SAVING...";
+      } else if (state.saveStatus === "saved") {
+        indicator.classList.add("is-saved");
+        indicator.textContent = "SAVED";
+      } else if (state.saveStatus === "error") {
+        indicator.classList.add("is-error");
+        indicator.textContent = "NOT SAVED";
+      } else {
+        indicator.textContent = "READY";
+      }
+
+      const banner = document.getElementById("error-banner");
+      banner.hidden = !state.error;
+    }
+
+    function render() {
+      renderHeader();
+      renderSummaryStrip();
+      renderTabBar();
+      renderPersonList();
+      renderBottomBarAndBanner();
+    }
+
+    // =========================================================================
+    // MODAL CONTROLS (React Native: <Modal visible={modalOpen}>)
+    // =========================================================================
+    function openConfirmModal() {
+      if (state.shiftId === null) return;
+      const visiblePending = getVisiblePendingPeople();
+      if (visiblePending.length === 0) return;
+
+      const groupLabel = state.activeGroup === "ALL" ? "ALL" : state.activeGroup;
+      const personWord = visiblePending.length === 1 ? "person" : "people";
+      const modalBody = document.getElementById("modal-body");
+      modalBody.textContent =
+        "Mark " + visiblePending.length + " pending " + personWord + " in " + groupLabel + " as PRESENT?";
+
+      document.getElementById("confirm-modal-backdrop").hidden = false;
+      document.getElementById("modal-confirm-btn").focus();
+    }
+
+    function closeConfirmModal() {
+      document.getElementById("confirm-modal-backdrop").hidden = true;
+      document.getElementById("bulk-present-btn").focus();
+    }
+
+    function openShiftModal() {
+      const optionsEl = document.getElementById("shift-options");
+      const bodyEl = document.getElementById("shift-modal-body");
+      const cancelBtn = document.getElementById("shift-modal-cancel-btn");
+
+      if (state.shiftId === null) {
+        bodyEl.textContent = "No shifts scheduled today";
+        optionsEl.hidden = true;
+        optionsEl.innerHTML = "";
+        cancelBtn.textContent = "CLOSE";
+      } else {
+        const currentDate = parseISODate(state.shiftDate);
+        bodyEl.textContent = "Select the active shift for this roll call. Switching shifts resets attendance entries to pending.";
+        optionsEl.hidden = false;
+        optionsEl.innerHTML = SHIFTS.map(function (shift) {
+          const hours = getShiftHoursForDate(shift, currentDate);
+          const isSelected = shift.id === state.shiftId;
+          return (
+            '<button type="button"' +
+            ' class="shift-option-button' + (isSelected ? ' is-selected' : '') + '"' +
+            ' data-shift-id="' + shift.id + '"' +
+            ' aria-pressed="' + (isSelected ? 'true' : 'false') + '">' +
+              '<span class="shift-option-name">SHIFT ' + shift.id + ' · ' + shift.name + '</span>' +
+              '<span class="shift-option-hours">' + hours.start + '–' + hours.end + '</span>' +
+            '</button>'
+          );
+        }).join("");
+        cancelBtn.textContent = "CANCEL";
+      }
+
+      document.getElementById("shift-modal-backdrop").hidden = false;
+      cancelBtn.focus();
+    }
+
+    function closeShiftModal() {
+      document.getElementById("shift-modal-backdrop").hidden = true;
+      const trigger = document.getElementById("change-shift-btn");
+      if (trigger) {
+        trigger.focus();
+      }
+    }
+
+    // =========================================================================
+    // EVENT DELEGATION & WIRING
+    // =========================================================================
+    document.getElementById("app-header").addEventListener("click", function (event) {
+      const shiftBtn = event.target.closest("#change-shift-btn");
+      if (!shiftBtn) return;
+      openShiftModal();
+    });
+
+    document.getElementById("tab-bar").addEventListener("click", function (event) {
+      const tabBtn = event.target.closest(".tab");
+      if (!tabBtn) return;
+      setGroup(tabBtn.getAttribute("data-group"));
+    });
+
+    document.getElementById("person-list-container").addEventListener("click", function (event) {
+      const statusBtn = event.target.closest(".status-button");
+      if (!statusBtn) return;
+      setStatus(
+        statusBtn.getAttribute("data-person-id"),
+        statusBtn.getAttribute("data-status")
+      );
+    });
+
+    document.getElementById("bulk-present-btn").addEventListener("click", openConfirmModal);
+
+    document.getElementById("modal-cancel-btn").addEventListener("click", closeConfirmModal);
+
+    document.getElementById("modal-confirm-btn").addEventListener("click", function () {
+      closeConfirmModal();
+      markAllVisiblePresent();
+    });
+
+    document.getElementById("shift-options").addEventListener("click", function (event) {
+      const optionBtn = event.target.closest(".shift-option-button");
+      if (!optionBtn) return;
+      const chosenId = optionBtn.getAttribute("data-shift-id");
+      closeShiftModal();
+      setShift(chosenId, state.shiftDate);
+    });
+
+    document.getElementById("shift-modal-cancel-btn").addEventListener("click", closeShiftModal);
+
+    document.getElementById("retry-btn").addEventListener("click", function () {
+      triggerSave();
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape") return;
+      const confirmBackdrop = document.getElementById("confirm-modal-backdrop");
+      const shiftBackdrop = document.getElementById("shift-modal-backdrop");
+      if (!confirmBackdrop.hidden) {
+        closeConfirmModal();
+      } else if (!shiftBackdrop.hidden) {
+        closeShiftModal();
+      }
+    });
+
+    // DEMO ONLY - not part of the product
+    document.getElementById("demo-error-toggle").addEventListener("change", function (event) {
+      demoFlags.simulateError = event.target.checked;
+    });
+
+    document.getElementById("demo-empty-toggle").addEventListener("change", function (event) {
+      demoFlags.showEmpty = event.target.checked;
+      render();
+    });
+
+    document.getElementById("demo-holiday-toggle").addEventListener("change", function (event) {
+      demoFlags.simulateHoliday = event.target.checked;
+      applyResolvedShift(getEffectiveClockDate());
+    });
+
+    document.getElementById("demo-time-select").addEventListener("change", function (event) {
+      demoFlags.simulatedTime = event.target.value;
+      applyResolvedShift(getEffectiveClockDate());
+    });
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
