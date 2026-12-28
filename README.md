@@ -111,6 +111,83 @@ Supervisor and foreman only. All three need an active shift. Statuses: `PENDING`
 
 A night shift belongs to the date it ends: Tuesday 23:00 to Wednesday 07:00 is Wednesday's roll call. Every change is also written to the `events` collection.
 
+### Orders, skids and lasers
+
+| Endpoint | Access | Notes |
+|---|---|---|
+| `POST /api/orders` | supervisor, foreman | 201 |
+| `GET /api/orders`, `GET /api/orders/{id}` | laser operator, supervisor, foreman | |
+| `POST /api/orders/{id}/start` | laser operator, supervisor, foreman | `WAITING` to `CUTTING`; `LASER` orders only |
+| `POST /api/orders/{id}/finish` | laser operator, supervisor, foreman | `CUTTING` to `CUT_DONE`; frees the laser |
+| `POST /api/orders/{id}/skids` | laser operator, supervisor, foreman | 201; order must be `CUTTING` or `CUT_DONE` |
+| `GET /api/orders/{id}/skids`, `GET /api/skids/{id}` | laser operator, supervisor, foreman | |
+| `GET /api/lasers/status` | laser operator, supervisor, foreman | |
+
+`POST /api/orders` (`line`: `LASER`, `PRESS`; `priority`: `LOW`, `NORMAL`, `HIGH`; `thickness` in mm):
+
+```json
+{ "orderNo": "SO-2001", "customer": "Example Fabrication", "material": "Mild steel",
+  "thickness": 3.0, "line": "LASER", "priority": "NORMAL" }
+```
+
+Response (also returned by get, start and finish; the list is an array of these):
+
+```json
+{ "id": "7f3c1a9e-0000-4000-8000-000000000010", "orderNo": "SO-2001",
+  "customer": "Example Fabrication", "material": "Mild steel", "thickness": 3.0,
+  "line": "LASER", "priority": "NORMAL", "status": "WAITING",
+  "packingMode": null, "laserId": null }
+```
+
+`POST /api/orders/{id}/start` (`laserId` from `GET /api/areas?type=LASER`; `packingMode`: `IN_LINE`, `TABLE`):
+
+```json
+{ "laserId": "7f3c1a9e-0000-4000-8000-0000000000a1", "packingMode": "TABLE" }
+```
+
+`POST /api/orders/{id}/finish` takes no body.
+
+`POST /api/orders/{id}/skids`:
+
+```json
+{ "label": "SO-2001-A", "piecesPerPackage": 50, "container": "SKID",
+  "paper": ["TOP", "BOTTOM"], "cornerProtectors": true, "stretchFilm": true,
+  "weightClass": "MEDIUM", "handling": "NORMAL", "skeleton": "LIGHT", "needsCrane": false }
+```
+
+- `container`: `SMALL_BOX`, `MEDIUM_BOX`, `LARGE_BOX`, `SKID`, `CROSSBLOCKS_ONLY`
+- `paper`: any of `TOP`, `BOTTOM`, `FINAL_WRAP`, each once; `[]` means no paper
+- `weightClass`: `LIGHT`, `MEDIUM`, `HEAVY`; `handling`: `EASY`, `NORMAL`, `HARD`; `skeleton`: `NONE`, `LIGHT`, `HEAVY`
+- `needsCrane` (optional, default `false`) is allowed only when the order is `TABLE`
+
+Response (also returned by `GET /api/skids/{id}`; `GET /api/orders/{id}/skids` returns an array of these):
+
+```json
+{ "id": "7f3c1a9e-0000-4000-8000-000000000020",
+  "orderId": "7f3c1a9e-0000-4000-8000-000000000010", "label": "SO-2001-A",
+  "piecesPerPackage": 50, "container": "SKID", "paper": ["TOP", "BOTTOM"],
+  "cornerProtectors": true, "stretchFilm": true, "weightClass": "MEDIUM",
+  "handling": "NORMAL", "skeleton": "LIGHT", "needsCrane": false,
+  "status": "CAPTURED", "packingMode": "TABLE" }
+```
+
+`GET /api/lasers/status` (one entry per active laser):
+
+```json
+[
+  { "laserId": "7f3c1a9e-0000-4000-8000-0000000000a1", "code": "L1", "name": "Laser 1",
+    "order": { "id": "7f3c1a9e-0000-4000-8000-000000000010", "orderNo": "SO-2001",
+               "priority": "NORMAL", "packingMode": "TABLE" },
+    "operator": "Nadia Kowalski" },
+  { "laserId": "7f3c1a9e-0000-4000-8000-0000000000a2", "code": "L2", "name": "Laser 2",
+    "order": null, "operator": null }
+]
+```
+
+Errors: 401, 403, 404 `Not found`, 422 `Invalid request`, and 409 with `Order number already exists`, `Label already exists`, `Not a laser order`, `Order already started`, `Laser busy`, `Order is not cutting` or `Order not started`.
+
+Creating, starting, finishing and adding skids also work outside a shift; the event then has `shiftDate` and `shiftId` null and `outsideShift` true.
+
 ### Setting PINs
 
 The seed creates no PINs. Set the first one locally:
