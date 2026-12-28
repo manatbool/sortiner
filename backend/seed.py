@@ -67,6 +67,56 @@ SCHEDULE_OVERRIDES = {("NIGHT", "MON"): {"start": "01:00"}}
 
 CALENDAR_EXCEPTIONS = [("2027-01-04", "closed", "Sample holiday")]
 
+# Fictional orders: (orderNo, customer, material, thickness mm, line, priority)
+ORDERS = [
+    ("SO-1000", "Demo Industries", "Aluminium", 2.0, "LASER", "HIGH"),
+    ("SO-1001", "Example Fabrication", "Mild steel", 3.0, "LASER", "NORMAL"),
+    ("SO-1002", "Sample Metalworks", "Stainless steel", 1.5, "PRESS", "LOW"),
+]
+# This one is already cutting: (orderNo, laser code, operator employee number)
+CUTTING_ORDER = ("SO-1000", "L1", "ST-104")
+# (label, pieces, container, paper, needsCrane)
+SKIDS = [
+    ("SO-1000-A", 50, "SKID", ["TOP", "BOTTOM"], True),
+    ("SO-1000-B", 20, "MEDIUM_BOX", [], False),
+]
+
+
+async def seed_orders(repos: Repositories, area_ids: dict, staff_ids: dict) -> None:
+    """Insert only, so re-seeding never resets an order."""
+    cutting_no, laser_code, operator = CUTTING_ORDER
+    fields = ("orderNo", "customer", "material", "thickness", "line", "priority")
+    for row in ORDERS:
+        doc = {**dict(zip(fields, row)), "status": "WAITING"}
+        if doc["orderNo"] == cutting_no:
+            doc.update(
+                status="CUTTING",
+                packingMode="TABLE",
+                laserId=area_ids[laser_code],
+                startedBy=staff_ids[operator],
+                startedAt=datetime.now(timezone.utc),
+            )
+        await repos.orders.insert(doc)
+
+    for order in await repos.orders.list_all(orderNo=cutting_no):
+        for label, pieces, container, paper, needs_crane in SKIDS:
+            await repos.skids.insert(
+                {
+                    "orderId": order["id"],
+                    "label": label,
+                    "piecesPerPackage": pieces,
+                    "container": container,
+                    "paper": paper,
+                    "cornerProtectors": True,
+                    "stretchFilm": True,
+                    "weightClass": "MEDIUM",
+                    "handling": "NORMAL",
+                    "skeleton": "LIGHT",
+                    "needsCrane": needs_crane,
+                    "status": "CAPTURED",
+                }
+            )
+
 
 async def seed(repos: Repositories) -> None:
     await repos.ensure_indexes()
@@ -82,9 +132,10 @@ async def seed(repos: Repositories) -> None:
     for code, name, access_type in ROLES:
         await repos.roles.upsert({"code": code}, {"name": name, "accessType": access_type})
 
+    staff_ids = {}
     for employee_no, name, role, group in STAFF:
         assigned = [area_ids[code] for code in AREA_ASSIGNMENTS.get(employee_no, ())]
-        await repos.staff.upsert(
+        staff_ids[employee_no] = await repos.staff.upsert(
             {"employeeNo": employee_no},
             {"name": name, "role": role, "group": group, "areaIds": assigned},
             {"active": True, "pinHash": None, "createdAt": datetime.now(timezone.utc)},
@@ -104,12 +155,14 @@ async def seed(repos: Repositories) -> None:
     for date, mode, note in CALENDAR_EXCEPTIONS:
         await repos.calendar_exceptions.upsert({"date": date}, {"mode": mode, "note": note})
 
+    await seed_orders(repos, area_ids, staff_ids)
+
 
 async def run() -> None:
     repos = Repositories.from_db(get_database())
     try:
         await seed(repos)
-        for name in ("areas", "roles", "staff", "shift_templates", "weekly_schedule", "calendar_exceptions"):
+        for name in ("areas", "roles", "staff", "shift_templates", "weekly_schedule", "calendar_exceptions", "orders", "skids"):
             print(f"{name}: {await getattr(repos, name).count()}")
     finally:
         close_database()

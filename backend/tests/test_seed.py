@@ -12,6 +12,8 @@ EXPECTED = {
     "calendar_exceptions": 1,
     "attendance": 0,
     "events": 0,
+    "orders": 3,
+    "skids": 2,
 }
 
 

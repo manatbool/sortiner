@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.db import close_database, get_database
 from app.repositories import Repositories
-from app.routes import areas, auth, health, roles, roll_call, shifts, staff
+from app.routes import areas, auth, health, lasers, orders, roles, roll_call, shifts, staff
 from app.services.auth import signing_secret
 from app.services.directory import InvalidFilter
 
@@ -25,6 +25,7 @@ async def prepare_database() -> None:
         ("attendance", "ensure_indexes"),
         ("login_attempts", "ensure_indexes"),
         ("login_attempts", "backfill_expiry"),
+        ("orders", "ensure_indexes"),
     )
     for name, action in steps:
         try:
@@ -51,6 +52,9 @@ api.include_router(areas.router)
 api.include_router(roles.router)
 api.include_router(staff.router)
 api.include_router(roll_call.router)
+api.include_router(orders.router)
+api.include_router(orders.skid_router)
+api.include_router(lasers.router)
 app.include_router(api)
 
 
