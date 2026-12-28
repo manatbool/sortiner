@@ -4,6 +4,7 @@ from app.repositories.areas import AreasRepository
 from app.repositories.attendance import AttendanceRepository
 from app.repositories.calendar_exceptions import CalendarExceptionsRepository
 from app.repositories.plant_settings import PlantSettingsRepository
+from app.repositories.roles import RolesRepository
 from app.repositories.shift_templates import ShiftTemplatesRepository
 from app.repositories.staff import StaffRepository
 from app.repositories.weekly_schedule import WeeklyScheduleRepository
@@ -13,6 +14,7 @@ from app.repositories.weekly_schedule import WeeklyScheduleRepository
 class Repositories:
     plant_settings: PlantSettingsRepository
     areas: AreasRepository
+    roles: RolesRepository
     staff: StaffRepository
     shift_templates: ShiftTemplatesRepository
     weekly_schedule: WeeklyScheduleRepository
