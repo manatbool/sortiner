@@ -57,6 +57,60 @@ Filters are optional. A value that does not exist in the data returns 422.
 
 In development a missing `JWT_SECRET` is replaced by a temporary one, so sessions end on restart.
 
+### Roll call
+
+Supervisor and foreman only. All three need an active shift. Statuses: `PENDING`, `PRESENT`, `ABSENT`.
+
+`GET /api/roll-call` returns every active laser, packing, forklift and crane person:
+
+```json
+[
+  {
+    "id": "7f3c1a9e-0000-4000-8000-000000000001",
+    "displayName": "Elena Morales",
+    "role": "PACKER",
+    "areaIds": ["7f3c1a9e-0000-4000-8000-0000000000a1"],
+    "status": "PRESENT",
+    "markedAt": "2026-12-15T07:04:12-05:00",
+    "markedBy": "Tomas Herrera"
+  },
+  {
+    "id": "7f3c1a9e-0000-4000-8000-000000000002",
+    "displayName": "Jorge Paredes",
+    "role": "FORKLIFT_OPERATOR",
+    "areaIds": [],
+    "status": "PENDING",
+    "markedAt": null,
+    "markedBy": null
+  }
+]
+```
+
+`PUT /api/roll-call/{staffId}` marks one person and returns that person, in the shape above.
+
+```json
+{ "status": "ABSENT", "reason": "Left early" }
+```
+
+`reason` (1 to 200 characters) is required to change an existing mark. Sending the same status again changes nothing.
+
+`POST /api/roll-call/mark-present` marks the listed pending people present and returns the full list. People already marked are skipped.
+
+```json
+{ "staffIds": ["7f3c1a9e-0000-4000-8000-000000000001", "7f3c1a9e-0000-4000-8000-000000000002"] }
+```
+
+| Status | Body | When |
+|---|---|---|
+| 401 | `{"detail": "Not authenticated"}` | missing or invalid token |
+| 403 | `{"detail": "Forbidden"}` | not a supervisor or foreman |
+| 404 | `{"detail": "Not found"}` | a person is unknown or not on the roll call; nobody is marked |
+| 409 | `{"detail": "No active shift"}` | the plant is closed |
+| 409 | `{"detail": "Already marked"}` | someone else marked first; reload the list. In a bulk call, the other people are still marked |
+| 422 | `{"detail": "Invalid request"}` | bad input, or a change without a reason |
+
+A night shift belongs to the date it ends: Tuesday 23:00 to Wednesday 07:00 is Wednesday's roll call. Every change is also written to the `events` collection.
+
 ### Setting PINs
 
 The seed creates no PINs. Set the first one locally:
