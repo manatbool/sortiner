@@ -11,6 +11,7 @@ EXPECTED = {
     "weekly_schedule": 15,
     "calendar_exceptions": 1,
     "attendance": 0,
+    "events": 0,
 }
 
 
