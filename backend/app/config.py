@@ -14,6 +14,11 @@ class Settings:
     db_name: str
     app_env: str
     cors_origins: tuple[str, ...]
+    jwt_secret: str
+    session_ttl_minutes: int
+    login_max_failures: int
+    login_lockout_minutes: int
+    trusted_proxy_count: int
 
     @property
     def is_development(self) -> bool:
@@ -32,4 +37,9 @@ def get_settings() -> Settings:
         db_name=os.environ["DB_NAME"],
         app_env=os.environ["APP_ENV"].strip().lower(),
         cors_origins=tuple(o.strip() for o in origins if o.strip()),
+        jwt_secret=os.environ.get("JWT_SECRET", ""),
+        session_ttl_minutes=int(os.environ.get("SESSION_TTL_MINUTES") or 480),
+        login_max_failures=int(os.environ.get("LOGIN_MAX_FAILURES") or 5),
+        login_lockout_minutes=int(os.environ.get("LOGIN_LOCKOUT_MINUTES") or 15),
+        trusted_proxy_count=int(os.environ.get("TRUSTED_PROXY_COUNT") or 0),
     )
