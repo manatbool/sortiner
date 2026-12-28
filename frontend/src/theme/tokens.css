@@ -1,0 +1,33 @@
+/* Copied from prototypes/roll-call.html */
+:root {
+  --bg: #D8D5CE;
+  --surface: #EDEAE3;
+  --ink: #24272B;
+  --primary: #3F5F7A;
+  --present: #5B7048;
+  --pending: #B58A2E;
+  --absent: #9A4A3C;
+
+  --border-width: 3px;
+  --shadow-offset: 4px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+
+  --font-label: 13px;
+  --font-body: 16px;
+  --font-title: 22px;
+  --font-big: 32px;
+
+  --touch-min: 48px;
+
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  /* Media queries cannot read variables; use the same values there. */
+  --bp-tablet: 600px;
+  --bp-desktop: 1024px;
+}
